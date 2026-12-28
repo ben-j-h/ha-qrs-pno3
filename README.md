@@ -10,14 +10,16 @@ HTTP API on your LAN — no cloud, no QRS account.
 ## Features
 
 - **`media_player`** entity: play / pause / resume / stop / seek, next / previous,
-  volume, mute, repeat, shuffle, turn on/off, **browse & play** the whole library
-  (by playlist / artist / album / genre) and `play_media` by musicId or search text.
+  volume, mute, repeat, shuffle, turn on/off, **browse & play** every song unlocked
+  on the piano (by playlist / artist / album / genre) and `play_media` by musicId or search text.
 - **Local library cache** — the ~14 k-song catalog + metadata + playlists are
   mirrored into a small SQLite file so browsing and search are instant and don't
   hammer the slow built-in web app. Kept fresh automatically when the controller
   bumps `libraryVersion` / `tagVersion`.
 - **`qrs_pno3.refresh_library`** service (and a button) to force a full cache rebuild.
-- Diagnostic **sensors** (faults, warnings, library/tag version, song count,
+- Resets the piano to its normal **playback mode** before each song, so a leftover
+  calibration or practice screen can't leave it playing silently.
+- Diagnostic **sensors** (player status, unlocked songs, faults, warnings, library/tag version, song count,
   download progress), a **rail-power switch**, **clear-faults / panic-stop /
   refresh-cache buttons**, and experimental tempo/transpose **numbers** (disabled
   by default — see caveats).

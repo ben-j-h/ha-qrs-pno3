@@ -155,10 +155,10 @@ def _async_register_services(hass: HomeAssistant) -> None:
                 track = hits[0] if hits else None
             if track is None:
                 raise ServiceValidationError(
-                    f"No song found for music_id={music_id!r} query={query!r}"
+                    f"No unlocked song found for music_id={music_id!r} query={query!r}"
                 )
             try:
-                await rt.api.async_play_song(track.library_id, track.music_id)
+                await rt.coordinator.async_play_track(track)
             except PnoError as err:
                 raise HomeAssistantError(str(err)) from err
             await rt.coordinator.async_request_refresh()

@@ -24,7 +24,7 @@ Values below are from a live capture with the piano **idle** (nothing playing, r
 | Field | Type | Meaning / notes |
 |-------|------|-----------------|
 | `currentPlayerState` | int | **0 = stopped, 1 = playing, 2 = paused.** (`swapPlay()` toggles 1↔2; `setPlayState(0)` = stop.) |
-| `currentStatus` | int | secondary status/mode code (0 when idle) |
+| `currentStatus` | int | player status code, 0 = Okay; the web app shows an error dialog for any other value. **9 = "Not Activated"** (song not unlocked). Full table: `PLAYER_STATUS` in `const.py` (from `playerErrorCodes` in the web app) |
 | `currentPowerOn` | bool | solenoid rail power energised |
 | `currentTrackProgrssMs` | int | playback position, ms (note the misspelling "Progrss"). `<0` = loading/seeking sentinel |
 | `currentTrackDurationMs` | int | track length, ms |

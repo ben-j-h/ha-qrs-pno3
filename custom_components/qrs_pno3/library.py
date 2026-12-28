@@ -59,6 +59,28 @@ CREATE TABLE IF NOT EXISTS playlist_tracks (
 );
 
 CREATE TABLE IF NOT EXISTS sync_state (k TEXT PRIMARY KEY, v TEXT);
+
+-- Songs unlocked on this controller.  The QRS catalog ships complete on the SD
+-- card, but the controller stops a locked song after a 90 s preview.
+CREATE TABLE IF NOT EXISTS released (
+    catalog   TEXT NOT NULL,
+    track_no  INTEGER NOT NULL,
+    PRIMARY KEY (catalog, track_no)
+);
+
+-- Everything offered for playback.  Only the QRS catalog (SD card) is ever locked,
+-- and nothing is treated as locked until the controller has reported its list.
+DROP VIEW IF EXISTS playable;
+CREATE VIEW playable AS
+    SELECT s.* FROM songs s
+    WHERE s.removed = 0 AND (
+        s.track_no IS NULL
+        OR s.src NOT LIKE '/media/microsd%'
+        OR NOT EXISTS (SELECT 1 FROM sync_state WHERE k = 'released_known')
+        OR EXISTS (
+            SELECT 1 FROM released r WHERE r.catalog = s.catalog AND r.track_no = s.track_no
+        )
+    );
 """
 
 _SONG_COLS = "music_id, library_id, src, catalog, track_no, " "title, artist, genre, album, removed"
@@ -79,6 +101,7 @@ class Track:
     artist: str
     genre: str
     album: str
+    locked: bool = False
 
     @property
     def display(self) -> str:
@@ -303,6 +326,16 @@ class PnoLibrary:
             if tag_version:
                 self._set_state(conn, "tag_version", tag_version)
 
+    async def async_set_released(self, released: set[tuple[str, int]]) -> None:
+        """Replace the list of unlocked songs."""
+        await self._hass.async_add_executor_job(self._write_released, released)
+
+    def _write_released(self, released: set[tuple[str, int]]) -> None:
+        with self._connect() as conn:
+            conn.execute("DELETE FROM released")
+            conn.executemany("INSERT INTO released (catalog, track_no) VALUES (?,?)", released)
+            self._set_state(conn, "released_known", "1")
+
     # -- queries --------------------------------------------------
     async def async_stats(self) -> dict[str, Any]:
         return await self._hass.async_add_executor_job(self._stats)
@@ -310,17 +343,24 @@ class PnoLibrary:
     def _stats(self) -> dict[str, Any]:
         with self._connect() as conn:
             songs = conn.execute("SELECT COUNT(*) AS n FROM songs WHERE removed=0").fetchone()["n"]
+            unlocked = conn.execute("SELECT COUNT(*) AS n FROM playable").fetchone()["n"]
             artists = conn.execute(
-                "SELECT COUNT(DISTINCT artist) AS n FROM songs WHERE removed=0 AND artist<>''"
+                "SELECT COUNT(DISTINCT artist) AS n FROM playable WHERE artist<>''"
             ).fetchone()["n"]
             playlists = conn.execute("SELECT COUNT(*) AS n FROM playlists").fetchone()["n"]
             state = {row["k"]: row["v"] for row in conn.execute("SELECT k, v FROM sync_state")}
-        return {"songs": songs, "artists": artists, "playlists": playlists, **state}
+        return {
+            "songs": songs,
+            "unlocked": unlocked,
+            "artists": artists,
+            "playlists": playlists,
+            **state,
+        }
 
     async def async_get_track(self, music_id: int) -> Track | None:
         return await self._hass.async_add_executor_job(self._get_track, music_id)
 
-    def _row_to_track(self, row: sqlite3.Row) -> Track:
+    def _row_to_track(self, row: sqlite3.Row, *, locked: bool = False) -> Track:
         return Track(
             music_id=row["music_id"],
             library_id=row["library_id"] if row["library_id"] is not None else 1,
@@ -329,12 +369,16 @@ class PnoLibrary:
             artist=row["artist"] or "",
             genre=row["genre"] or "",
             album=row["album"] or "",
+            locked=locked,
         )
 
     def _get_track(self, music_id: int) -> Track | None:
         with self._connect() as conn:
             row = conn.execute("SELECT * FROM songs WHERE music_id=?", (int(music_id),)).fetchone()
-        return self._row_to_track(row) if row else None
+            playable = conn.execute(
+                "SELECT 1 FROM playable WHERE music_id=?", (int(music_id),)
+            ).fetchone()
+        return self._row_to_track(row, locked=playable is None) if row else None
 
     async def async_search(self, query: str, limit: int = 50) -> list[Track]:
         return await self._hass.async_add_executor_job(self._search, query, limit)
@@ -343,7 +387,7 @@ class PnoLibrary:
         like = f"%{query.strip()}%"
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT * FROM songs WHERE removed=0 AND "
+                "SELECT * FROM playable WHERE "
                 "(title LIKE ? OR artist LIKE ? OR album LIKE ? OR genre LIKE ?) "
                 "ORDER BY artist, album, track_no LIMIT ?",
                 (like, like, like, like, int(limit)),
@@ -358,8 +402,8 @@ class PnoLibrary:
     def _distinct(self, column: str) -> list[str]:
         with self._connect() as conn:
             rows = conn.execute(
-                f"SELECT DISTINCT {column} AS v FROM songs "
-                f"WHERE removed=0 AND {column}<>'' ORDER BY {column} COLLATE NOCASE"
+                f"SELECT DISTINCT {column} AS v FROM playable "
+                f"WHERE {column}<>'' ORDER BY {column} COLLATE NOCASE"
             ).fetchall()
         return [r["v"] for r in rows]
 
@@ -371,7 +415,7 @@ class PnoLibrary:
     def _by(self, column: str, value: str, limit: int) -> list[Track]:
         with self._connect() as conn:
             rows = conn.execute(
-                f"SELECT * FROM songs WHERE removed=0 AND {column}=? "
+                f"SELECT * FROM playable WHERE {column}=? "
                 "ORDER BY album, track_no, title LIMIT ?",
                 (value, int(limit)),
             ).fetchall()
@@ -390,7 +434,7 @@ class PnoLibrary:
     def _playlist_tracks(self, list_id: int) -> list[Track]:
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT s.* FROM playlist_tracks pt JOIN songs s ON s.music_id = pt.music_id "
+                "SELECT s.* FROM playlist_tracks pt JOIN playable s ON s.music_id = pt.music_id "
                 "WHERE pt.list_id=? ORDER BY pt.tid",
                 (int(list_id),),
             ).fetchall()
@@ -399,14 +443,14 @@ class PnoLibrary:
     async def async_next_music_id(
         self, current_music_id: int, *, previous: bool = False
     ) -> int | None:
-        """Fallback next/prev: step by musicId order across the whole library."""
+        """Fallback next/prev: step by musicId order across the playable songs."""
         return await self._hass.async_add_executor_job(self._neighbour, current_music_id, previous)
 
     def _neighbour(self, current: int, previous: bool) -> int | None:
         op, order = ("<", "DESC") if previous else (">", "ASC")
         with self._connect() as conn:
             row = conn.execute(
-                f"SELECT music_id FROM songs WHERE removed=0 AND music_id {op} ? "
+                f"SELECT music_id FROM playable WHERE music_id {op} ? "
                 f"ORDER BY music_id {order} LIMIT 1",
                 (int(current),),
             ).fetchone()

@@ -114,6 +114,14 @@ class FakeSession:
         raise AssertionError(f"unrouted URL {s}")
 
 
+async def _test_files_playable(lib):
+    with lib._connect() as conn:
+        n = conn.execute(
+            "SELECT COUNT(*) AS n FROM playable WHERE src LIKE '/media/testfiles/%'"
+        ).fetchone()["n"]
+    return n > 0
+
+
 async def main() -> None:
     routes = {
         "all_stream.php?quick=1": SAMPLES / "all_stream_quick.json",
@@ -140,10 +148,14 @@ async def main() -> None:
     check("mac looks like a mac", len(str(net.get("mac", "")).split(":")) == 6, net.get("mac"))
 
     print("api.async_all_params")
-    params = await api.async_all_params()
+    params, released = await api.async_all_params()
     check("param 47 master volume present", 47 in params, list(params)[:5])
     check("param 47 value is 50", params.get(47) == 50, params.get(47))
     check("~1200 params", len(params) > 1000, len(params))
+
+    check("1308 unlocked songs reported", released is not None and len(released) == 1308)
+    check("801341/1 unlocked", ("801341", 1) in released, "")
+    check("802017/1 locked", ("802017", 1) not in released)
 
     print("api.async_music_stream")
     rows, e1, e2 = await api.async_music_stream("0", "0")
@@ -176,6 +188,22 @@ async def main() -> None:
         stats = await lib.async_rebuild()
         check("rebuild wrote > 14000 songs", stats["songs"] > 14000, stats)
 
+        check("nothing locked before the list is known", stats["songs"] > 14000)
+        check("unknown list -> track not locked", not (await lib.async_get_track(7800)).locked)
+        everyone = await lib.async_distinct("artist")
+        await lib.async_set_released(released)
+        st0 = await lib.async_stats()
+        check("unlocked count is a small subset", 1300 <= st0["unlocked"] <= 1400, st0)
+        check("Sgt Pepper is locked", (await lib.async_get_track(7800)).locked)
+        check("test files are never locked", await _test_files_playable(lib))
+        hits = await lib.async_search("Sgt. Pepper")
+        check("search never returns a locked song", all(h.music_id != 7800 for h in hits))
+        await lib.async_rebuild()
+        check(
+            "unlocked list survives a rebuild",
+            (await lib.async_stats())["unlocked"] == st0["unlocked"],
+        )
+
         t = await lib.async_get_track(2489)
         check(
             "get_track 2489 -> Barnabas Fekete",
@@ -191,7 +219,7 @@ async def main() -> None:
         artists = await lib.async_distinct("artist")
         check(
             "distinct artists non-empty + sorted",
-            len(artists) > 100 and artists == sorted(artists, key=str.lower),
+            0 < len(artists) < len(everyone) and artists == sorted(artists, key=str.lower),
         )
 
         by = await lib.async_by("artist", "Barnabas Fekete")

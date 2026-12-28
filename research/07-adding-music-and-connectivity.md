@@ -19,6 +19,12 @@ The app groups content into `rel` types, derived from the file path:
 | 1 | **My Saved Music** | `/media/saved/<genre>/<album>/` | **no** | USB import / SFTP |
 | 3 | Recordings / Test | `/media/recordings/YYYY_MM_DD_*.mid`, `/media/testfiles/` | no | on-piano record button; factory |
 
+**Locked songs are on the box too.** The full catalog ships on the SD card, but only
+songs in `playbackInformation.full` (purchased) or `.time` (subscription / trial)
+play through. Others stop at 90 s with `currentStatus` 9 (verified live 2026-12-27).
+This unit: 1,308 unlocked; the list was identical online (2026-09-05) and after ~4
+months offline (2026-12-27).
+
 Accepted file types for saved music: **`.mp3`, `.wav`, `.mid`, `.qrs`** (`qrs.musicTypes`).
 
 ## File formats — what they are, what plays the keys

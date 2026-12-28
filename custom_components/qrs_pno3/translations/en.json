@@ -34,6 +34,8 @@
     "sensor": {
       "system_faults": { "name": "System faults" },
       "system_warnings": { "name": "System warnings" },
+      "player_status": { "name": "Player status" },
+      "unlocked_songs": { "name": "Unlocked songs" },
       "library_songs": { "name": "Library songs" },
       "library_version": { "name": "Library version" },
       "tag_version": { "name": "Tag version" },

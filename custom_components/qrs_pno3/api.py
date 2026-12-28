@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from typing import Any
 from urllib.parse import quote
@@ -18,7 +19,11 @@ from urllib.parse import quote
 import aiohttp
 from yarl import URL
 
+from .const import PARAM_PLAYBACK_MODE
+
 _LOGGER = logging.getLogger(__name__)
+
+_RELEASED_RE = re.compile(r"([0-9]{3,})/([0-9]+)")
 
 _TIMEOUT = aiohttp.ClientTimeout(total=15)
 _QUICK_TIMEOUT = aiohttp.ClientTimeout(total=10)
@@ -52,6 +57,21 @@ def pno_checksum(command: str) -> str:
             part = "|" + part
         parts.append(f"{total}{part}")
     return "__".join(parts)
+
+
+def _released_tracks(playback: dict[str, Any]) -> set[tuple[str, int]] | None:
+    """``(catalog, track)`` pairs this piano may play in full.
+
+    ``full`` holds purchased songs, ``time`` subscription / trial songs - the two
+    lists the web app builds its own unlocked view from.  ``None`` = not reported.
+    """
+    if not isinstance(playback.get("full"), list):
+        return None
+    out: set[tuple[str, int]] = set()
+    for item in [*playback["full"], *(playback.get("time") or [])]:
+        if isinstance(item, dict) and (m := _RELEASED_RE.search(str(item.get("p", "")))):
+            out.add((m.group(1), int(m.group(2))))
+    return out
 
 
 def _raw_decode(text: str, opener: str) -> Any:
@@ -173,22 +193,28 @@ class PnoApiClient:
                 return pb.get("networkConnection") or {}
         return {}
 
-    async def async_all_params(self) -> dict[int, Any]:
+    async def async_all_params(
+        self,
+    ) -> tuple[dict[int, Any], set[tuple[str, int]] | None]:
         """Full controller parameter table from ``all_stream.php?js`` (``qrs.vals``).
 
         ~290 KB.  ``val`` holds the *current* value (verified: id 85 ``v=0/val=10``).
         Used sparingly to read things ``quick`` polling omits, e.g. master volume.
+        The same reply carries the unlocked-song lists, returned as the second item.
         """
         text = await self._text("all_stream.php?js")
         arr = _raw_decode(text, "[")
         out: dict[int, Any] = {}
+        released: set[tuple[str, int]] | None = None
         for elem in arr:
-            if isinstance(elem, dict) and "id" in elem:
+            if isinstance(elem, dict) and elem.get("id") == -1:
+                released = _released_tracks(elem.get("playbackInformation") or {})
+            elif isinstance(elem, dict) and "id" in elem:
                 try:
                     out[int(elem["id"])] = elem.get("val")
                 except (TypeError, ValueError):
                     continue
-        return out
+        return out, released
 
     async def async_get_status(self) -> dict[str, Any]:
         """``getStatus`` - small JSON incl. human ``"Artist - Title (path)"``."""
@@ -261,6 +287,19 @@ class PnoApiClient:
 
     async def async_seek(self, position_ms: int) -> None:
         await self.async_send_command(f"$|{max(0, int(position_ms))}")
+
+    async def async_playback_mode(self) -> int | None:
+        """Read the active routes table (param 85) fresh from the controller."""
+        _, params, _, _ = await self.async_quick_state()
+        mode = params.get(PARAM_PLAYBACK_MODE)
+        return None if mode is None else int(mode)
+
+    async def async_set_playback_mode(self, mode: int) -> None:
+        reply = await self._command(
+            f"requestType=setRoutesTable&routeId={int(mode)}", json_variant=False
+        )
+        if str(reply.get("success")).lower() == "false":
+            raise PnoCommandError(f"setRoutesTable {mode} -> {reply}")
 
     async def async_set_power(self, on: bool) -> None:
         await self._command(f"requestType=setPower&powerOn={1 if on else 0}")

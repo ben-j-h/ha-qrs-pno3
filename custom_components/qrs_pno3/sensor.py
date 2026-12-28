@@ -52,6 +52,19 @@ SENSORS: tuple[PnoSensorDescription, ...] = (
         value_fn=lambda d: d.playback.get("systemWarnings"),
     ),
     PnoSensorDescription(
+        key="player_status",
+        translation_key="player_status",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda d: d.player_status,
+    ),
+    PnoSensorDescription(
+        key="unlocked_songs",
+        translation_key="unlocked_songs",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda d: d.library_stats.get("unlocked"),
+    ),
+    PnoSensorDescription(
         key="library_songs",
         translation_key="library_songs",
         state_class=SensorStateClass.MEASUREMENT,

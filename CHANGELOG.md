@@ -3,6 +3,28 @@
 All notable changes to this integration are documented here.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-12-27
+
+### Fixed
+- **Songs "played" with no sound.** The controller has a playback mode (param 85,
+  the routes table) and only mode 10 sends song files to the keys. Web-app
+  calibration, practice and record screens switch it (29 = "MIDI Out Adjust"
+  sends notes to the MIDI jacks only) and it stays there, even across a power
+  cycle. Every play now checks the mode and resets it to 10 first, as the QRS web
+  app does, and fails with an error if the controller won't switch.
+- A frozen song position is reported as `buffering`, not `playing`.
+- Wi-Fi dropouts under 2 minutes keep the last state instead of flipping every
+  entity to `unavailable` on one missed poll.
+
+### Changed
+- Browse, search, playlists and next / previous offer only songs unlocked on the
+  piano. The whole QRS catalog is on the SD card, but the controller stops a
+  locked song after a 90 second preview. Playing a locked song by id is refused.
+
+### Added
+- Sensors: player status (the controller's own error text) and unlocked songs.
+- `player_status` and `playback_mode` attributes on the media player.
+
 ## [0.2.2] - 2026-10-04
 
 ### Fixed

@@ -130,7 +130,7 @@ Per-channel mix: `GET /php/changeModulation.php?id=<n>` reads, `?id=<n>&value=<v
 | `changeSettings.php?requestType=killAll` | hard-stops all solenoid output (ok as a panic-stop, but disruptive) |
 | `setClock.php` | changes RTC |
 | `delete.php`, `fileUsb.php`, `pnoCloud*` | mutate/delete library content |
-| `setRoutesTable`, `setAudioRouterAll`, `setCurve`, `setDacCurves`, `setNote`, `setPedal` | calibration / routing — wrong values can make the piano play badly or not at all |
+| `setAudioRouterAll`, `setCurve`, `setDacCurves`, `setNote`, `setPedal` | calibration / routing — wrong values can make the piano play badly or not at all |
 
 ---
 
@@ -151,3 +151,19 @@ Per-channel mix: `GET /php/changeModulation.php?id=<n>` reads, `?id=<n>&value=<v
 | `media_player.shuffle_set` | `setShuffle val=<0/1>` |
 | `media_player.turn_on` / `turn_off` | `setPower powerOn=<1/0>` |
 | `switch`/`number` helpers | tempo (`10000`), transpose (`10002`), quiet mode, clear-faults button |
+
+## Playback mode (`setRoutesTable`, param 85) - check before every play
+
+`changeSettingsJSON.php?requestType=setRoutesTable&routeId=10` ->
+`{"success":true,"message":"Play Mp3/Midi Files"}` (verified live 2026-12-27).
+
+| Mode | Set by | Song notes go to |
+|---|---|---|
+| **10** | normal playback | the keys (`File MIDI` ch 1 -> `Piano`) + soft synth |
+| 29 | "MIDI Out Adjust" screen (MIDI Options > MIDI Minimum Out Adjust) | 5-pin + USB MIDI out only. **Keys silent.** |
+| 6 / 7 | recording | not checked |
+| 9 / 20 / 2 | practice: perform / silent / learn | not checked |
+
+The mode survives a power cycle. The web app sets 10 (stop, set, wait 2 s, play)
+before every song it starts. A client that skips this "plays" silently: state 1,
+position advancing, no faults.

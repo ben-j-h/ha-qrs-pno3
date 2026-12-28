@@ -25,6 +25,7 @@ from .const import (
     DEFAULT_TURN_OFF_STOPS,
     OPT_TURN_OFF_STOPS,
     PARAM_MASTER_VOLUME,
+    PARAM_PLAYBACK_MODE,
     STATE_PAUSED,
     STATE_PLAYING,
 )
@@ -81,6 +82,8 @@ class PnoMediaPlayer(PnoEntity, MediaPlayerEntity):
     def state(self) -> MediaPlayerState:
         ps = self.coordinator.data.player_state
         if ps == STATE_PLAYING:
+            if self.coordinator.data.stalled:
+                return MediaPlayerState.BUFFERING
             return MediaPlayerState.PLAYING
         if ps == STATE_PAUSED:
             return MediaPlayerState.PAUSED
@@ -162,6 +165,8 @@ class PnoMediaPlayer(PnoEntity, MediaPlayerEntity):
             "music_id": pb.get("currentMusicId"),
             "library_id": pb.get("currentLibraryId"),
             "file_path": pb.get("filePath"),
+            "player_status": self.coordinator.data.player_status,
+            "playback_mode": self.coordinator.param(PARAM_PLAYBACK_MODE),
             "system_faults": pb.get("systemFaults"),
             "system_warnings": pb.get("systemWarnings"),
             "rail_power_on": pb.get("currentPowerOn"),
@@ -187,7 +192,7 @@ class PnoMediaPlayer(PnoEntity, MediaPlayerEntity):
         await self.coordinator.async_request_refresh()
 
     async def async_media_play(self) -> None:
-        await self._do(self.coordinator.api.async_play())
+        await self._do(self.coordinator.async_resume())
 
     async def async_media_pause(self) -> None:
         await self._do(self.coordinator.api.async_pause())
@@ -264,28 +269,25 @@ class PnoMediaPlayer(PnoEntity, MediaPlayerEntity):
         if nxt is None:
             return
         track = await self.coordinator.library.async_get_track(nxt)
-        lib = track.library_id if track else pb.get("currentLibraryId", 1)
-        await self._do(self.coordinator.api.async_play_song(int(lib), int(nxt)))
+        if track is not None:
+            await self._do(self.coordinator.async_play_track(track))
 
     async def async_play_media(self, media_type: str, media_id: str, **kwargs: Any) -> None:
         track = None
-        lib = self._pb.get("currentLibraryId", 1)
         if media_id.startswith("song:"):
             track = await self.coordinator.library.async_get_track(int(media_id[5:]))
         elif media_id.startswith("playlist:"):
             list_id = int(media_id[9:])
             tracks = await self.coordinator.library.async_playlist_tracks(list_id)
             if not tracks:
-                raise ServiceValidationError(f"Playlist {list_id} is empty or not cached")
+                raise ServiceValidationError(f"Playlist {list_id} has no unlocked songs")
             track = tracks[0]
         else:
             hits = await self.coordinator.library.async_search(media_id, limit=1)
             track = hits[0] if hits else None
         if track is None:
-            raise ServiceValidationError(f"Nothing in the cache matched {media_id!r}")
-        await self._do(
-            self.coordinator.api.async_play_song(track.library_id or lib, track.music_id)
-        )
+            raise ServiceValidationError(f"No unlocked song matched {media_id!r}")
+        await self._do(self.coordinator.async_play_track(track))
 
     # -- browse ---------------------------------------------
     async def async_browse_media(
